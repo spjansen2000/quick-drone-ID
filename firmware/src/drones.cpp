@@ -14,14 +14,29 @@ const char *idTypeName(ODID_idtype_t t) {
     }
 }
 
-Drone *findOrCreate(const uint8_t *mac, bool *isNew) {
+bool sameUasId(const ODID_UAS_Data &a, const ODID_UAS_Data &b) {
+    for (int i = 0; i < ODID_BASIC_ID_MAX_MESSAGES; i++) {
+        if (!b.BasicIDValid[i] || b.BasicID[i].UASID[0] == 0) continue;
+        for (int j = 0; j < ODID_BASIC_ID_MAX_MESSAGES; j++) {
+            if (a.BasicIDValid[j] && a.BasicID[j].IDType == b.BasicID[i].IDType &&
+                strncmp(a.BasicID[j].UASID, b.BasicID[i].UASID, ODID_ID_SIZE) == 0)
+                return true;
+        }
+    }
+    return false;
+}
+
+Drone *findOrCreate(const uint8_t *mac, const ODID_UAS_Data &incoming, bool *isNew) {
+    *isNew = false;
+    // 1. Same UAS ID: the strongest match, survives MAC rotation and transport changes.
+    for (auto &d : s_drones) {
+        if (d.used && sameUasId(d.uas, incoming)) return &d;
+    }
+    // 2. Same transmitter address.
     Drone *freeSlot = nullptr;
     Drone *oldest = nullptr;
     for (auto &d : s_drones) {
-        if (d.used && memcmp(d.mac, mac, 6) == 0) {
-            *isNew = false;
-            return &d;
-        }
+        if (d.used && (memcmp(d.mac, mac, 6) == 0 || memcmp(d.lastMac, mac, 6) == 0)) return &d;
         if (!d.used && !freeSlot) freeSlot = &d;
         if (d.used && (!oldest || d.lastSeen < oldest->lastSeen)) oldest = &d;
     }
@@ -127,8 +142,9 @@ Drone *dronesHandleFrame(const RawFrame &f, bool *isNew) {
     }
     if (!ok) return nullptr;
 
-    Drone *d = findOrCreate(mac, isNew);
+    Drone *d = findOrCreate(mac, tmp, isNew);
     mergeUas(&d->uas, &tmp);
+    memcpy(d->lastMac, mac, 6);
     d->transport = f.transport;
     d->rssi = f.rssi;
     d->channel = f.channel;
@@ -149,6 +165,15 @@ void dronesExpire() {
             d.used = false;
         }
     }
+}
+
+size_t dronesActiveCount(uint32_t withinMs) {
+    uint32_t now = millis();
+    size_t n = 0;
+    for (const auto &d : s_drones) {
+        if (d.used && now - d.lastSeen <= withinMs) n++;
+    }
+    return n;
 }
 
 void dronesPrintShort(const Drone &d) {

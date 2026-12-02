@@ -59,8 +59,12 @@ void handleBeacon(const uint8_t *frame, size_t len, int8_t rssi) {
     }
 }
 
+volatile uint32_t s_mgmtFrames = 0;   // every management frame, Remote ID or not
+volatile uint32_t s_beacons = 0;
+
 void promiscuousCb(void *buf, wifi_promiscuous_pkt_type_t type) {
     if (type != WIFI_PKT_MGMT) return;
+    s_mgmtFrames++;
     const auto *pkt = static_cast<const wifi_promiscuous_pkt_t *>(buf);
     size_t len = pkt->rx_ctrl.sig_len;
     if (len > 4) len -= 4;  // strip FCS
@@ -69,6 +73,7 @@ void promiscuousCb(void *buf, wifi_promiscuous_pkt_type_t type) {
     int8_t rssi = pkt->rx_ctrl.rssi;
 
     uint8_t subtype = (frame[0] >> 4) & 0x0F;
+    if (subtype == 0x8) s_beacons++;
     if (subtype == 0x8) {                       // beacon
         if (len > kMgmtHeaderLen + kBeaconFixedLen) handleBeacon(frame, len, rssi);
     } else if (subtype == 0xD) {                // action
@@ -112,3 +117,5 @@ void wifiScanLoop() {
 }
 
 uint8_t wifiScanChannel() { return s_channel; }
+uint32_t wifiMgmtCount() { return s_mgmtFrames; }
+uint32_t wifiBeaconCount() { return s_beacons; }

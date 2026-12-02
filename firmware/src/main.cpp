@@ -4,6 +4,7 @@
 // at the same time and prints the drones it decodes to the serial port.
 #include <Arduino.h>
 
+#include "beacon.h"
 #include "ble_scan.h"
 #include "drones.h"
 #include "frame_queue.h"
@@ -13,6 +14,7 @@
 constexpr bool kWifiChannelHopping = true;
 constexpr uint32_t kReportIntervalMs = 2000;   // human-readable report
 constexpr uint32_t kJsonIntervalMs = 1000;     // JSON lines for web/index.html
+constexpr uint32_t kActiveWindowMs = 10000;    // beacon blinks while a drone was heard this recently
 
 QueueHandle_t g_frameQueue = nullptr;
 
@@ -29,6 +31,7 @@ void setup() {
     Serial.println("Quick Drone ID - Open Drone ID detector");
 
     g_frameQueue = xQueueCreate(16, sizeof(RawFrame));
+    beaconBegin();
 
     wifiScanBegin(kWifiChannelHopping);
     Serial.printf("[wifi] promiscuous capture started (%s)\n",
@@ -60,10 +63,16 @@ void loop() {
         dronesExpire();
         dronesPrintJson();
         Serial.printf("{\"type\":\"status\",\"uptime_s\":%lu,\"frames\":%lu,\"decoded\":%lu,"
-                      "\"wifi_ch\":%u,\"heap\":%u}\n",
+                      "\"wifi_ch\":%u,\"active\":%u,\"heap\":%u,"
+                      "\"ble_adv\":%lu,\"ble_coded\":%lu,\"wifi_mgmt\":%lu,\"wifi_beacons\":%lu}\n",
                       (unsigned long)(millis() / 1000), (unsigned long)s_received,
-                      (unsigned long)s_decoded, wifiScanChannel(), (unsigned)ESP.getFreeHeap());
+                      (unsigned long)s_decoded, wifiScanChannel(),
+                      (unsigned)dronesActiveCount(kActiveWindowMs), (unsigned)ESP.getFreeHeap(),
+                      (unsigned long)bleReportCount(), (unsigned long)bleCodedCount(),
+                      (unsigned long)wifiMgmtCount(), (unsigned long)wifiBeaconCount());
     }
+
+    beaconUpdate(dronesActiveCount(kActiveWindowMs) > 0);
 
     if (millis() - s_lastReport >= kReportIntervalMs) {
         s_lastReport = millis();
@@ -71,9 +80,12 @@ void loop() {
         static uint32_t lastStatus = 0;
         if (millis() - lastStatus >= 30000) {
             lastStatus = millis();
-            Serial.printf("[status] uptime %lu s, %lu Remote ID frames, %lu decoded, free heap %u\n",
+            Serial.printf("[status] uptime %lu s, %lu Remote ID frames, %lu decoded, free heap %u | "
+                          "radio: BLE adv %lu (coded %lu), Wi-Fi mgmt %lu (beacons %lu)\n",
                           (unsigned long)(millis() / 1000), (unsigned long)s_received,
-                          (unsigned long)s_decoded, (unsigned)ESP.getFreeHeap());
+                          (unsigned long)s_decoded, (unsigned)ESP.getFreeHeap(),
+                          (unsigned long)bleReportCount(), (unsigned long)bleCodedCount(),
+                          (unsigned long)wifiMgmtCount(), (unsigned long)wifiBeaconCount());
         }
     }
     delay(5);

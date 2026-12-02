@@ -22,3 +22,7 @@ Thumbs.db
 # Local secrets
 secrets.h
 .env
+
+# .NET build output
+bin/
+obj/

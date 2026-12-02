@@ -31,7 +31,12 @@ esp_ble_ext_scan_params_t s_scanParams = {
     .coded_cfg = {BLE_SCAN_TYPE_PASSIVE, 0x40, 0x40},
 };
 
+volatile uint32_t s_reports = 0;   // every advertising report, Remote ID or not
+volatile uint32_t s_coded = 0;     // reports received on the Coded PHY (Long Range)
+
 void handleReport(const esp_ble_gap_ext_adv_reprot_t &r) {
+    s_reports++;
+    if (r.primary_phy == ESP_BLE_GAP_PHY_CODED) s_coded++;
     if (r.data_status != ESP_BLE_GAP_EXT_ADV_DATA_COMPLETE) return;
 
     const uint8_t *adv = r.adv_data;
@@ -83,6 +88,9 @@ void gapCallback(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
 }
 
 }  // namespace
+
+uint32_t bleReportCount() { return s_reports; }
+uint32_t bleCodedCount() { return s_coded; }
 
 bool bleScanBegin() {
     if (!btStarted() && !btStart()) {
