@@ -27,10 +27,39 @@ repository keeps the result.
 The firmware uses [PlatformIO](https://platformio.org/).
 
 ```bash
+cd firmware
 pio run              # build
 pio run -t upload    # flash
-pio device monitor   # serial output
+pio device monitor   # serial output (115200 baud)
 ```
+
+The firmware listens on Wi-Fi (promiscuous mode: beacons with the ODID vendor IE and
+NAN action frames, hopping channels 1-13 and favouring channel 6) and on Bluetooth
+(BLE 5 extended scan on the 1M and Coded PHY, so both BT4 legacy and BT5 Long Range)
+at the same time. Detected drones are printed to serial every 2 seconds and dropped
+after 60 seconds without a signal.
+
+## Web interface
+
+`web/index.html` shows the detected drones on a map (OpenStreetMap) with a card per
+drone: UAS ID, position, height, speed, heading, pilot location and distance, operator
+ID and Self-ID. It talks to the detector over USB with the Web Serial API, so the
+ESP32 keeps its Wi-Fi radio free for scanning.
+
+1. Open `web/index.html` in Chrome or Edge on a computer. If the browser refuses Web
+   Serial from a local file, serve the folder: `python -m http.server -d web 8765` and
+   open http://localhost:8765.
+2. Click **Verbind met detector** and pick the board's serial port.
+3. Click **Demo** to try the interface without a detector or drone.
+
+Close any other serial monitor first: only one program can use the port at a time.
+The firmware prints one JSON line per drone every second (`{"type":"drone",...}`),
+next to the human-readable report.
+
+## Serial port
+
+Serial output goes to the board's native "USB" USB-C port. If you use the UART ("COM")
+port instead, set `-DARDUINO_USB_CDC_ON_BOOT=0` in `platformio.ini`.
 
 Decoding is based on the [opendroneid-core-c](https://github.com/opendroneid/opendroneid-core-c)
 library (Apache-2.0).
@@ -38,7 +67,10 @@ library (Apache-2.0).
 ## Repository layout
 
 ```
-firmware/   PlatformIO project for the ESP32-S3 (coming soon)
+firmware/   PlatformIO project for the ESP32-S3
+  src/                 Wi-Fi and BLE receivers, drone table, main loop
+  lib/opendroneid/     vendored opendroneid-core-c decoder (Apache-2.0)
+web/        Browser interface (map + drone list) over Web Serial
 docs/       Hardware notes and Open Drone ID research
 ```
 

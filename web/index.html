@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick Drone ID</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root {
+    --bg: #0f1419; --panel: #171d24; --panel2: #1e2630; --line: #2a3440;
+    --text: #e6edf3; --muted: #8b98a5; --accent: #3fb950; --warn: #d29922; --bad: #f85149;
+    --blue: #58a6ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr auto; }
+
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0 8px 0 0; font-weight: 600; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: #238636; border-color: #2ea043; }
+  button.primary:hover { background: #2ea043; }
+  button:disabled { opacity: .5; cursor: default; }
+  .chips { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+  .chip { background: var(--panel2); border: 1px solid var(--line); border-radius: 999px;
+    padding: 3px 10px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .chip b { color: var(--text); font-weight: 600; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--muted); margin-right: 6px; vertical-align: 1px; }
+  .dot.on { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+  .dot.demo { background: var(--warn); }
+
+  main { display: grid; grid-template-columns: 1fr 380px; min-height: 0; }
+  #map { min-height: 300px; background: #0b0f13; }
+  #side { border-left: 1px solid var(--line); overflow-y: auto; background: var(--panel); }
+  #side h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+    margin: 0; padding: 12px 14px 6px; font-weight: 600; }
+  #empty { padding: 24px 16px; color: var(--muted); text-align: center; }
+  #empty p { margin: 6px 0; }
+
+  .card { margin: 8px 10px; background: var(--panel2); border: 1px solid var(--line);
+    border-left: 4px solid var(--c, var(--accent)); border-radius: 8px; padding: 10px 12px; cursor: pointer; }
+  .card.stale { opacity: .55; }
+  .card.sel { border-color: var(--c); box-shadow: 0 0 0 1px var(--c); }
+  .card .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .card .name { font-weight: 600; font-family: ui-monospace, Consolas, monospace; font-size: 13px;
+    word-break: break-all; }
+  .card .age { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .badges { display: flex; gap: 6px; margin: 6px 0 8px; flex-wrap: wrap; }
+  .badge { font-size: 11px; padding: 1px 7px; border-radius: 4px; background: #263241; color: #b6c4d2; }
+  .badge.st-2 { background: #1f3a2a; color: #7ee2a0; }
+  .badge.st-3, .badge.st-4 { background: #4a1f1f; color: #ffaba8; }
+  .grid { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13px; }
+  .grid dt { color: var(--muted); }
+  .grid dd { margin: 0; font-variant-numeric: tabular-nums; word-break: break-word; }
+  .rssi { display: inline-flex; gap: 2px; align-items: flex-end; height: 12px; margin-left: 6px; vertical-align: -1px; }
+  .rssi i { width: 3px; background: #3a4654; border-radius: 1px; }
+  .rssi i.on { background: var(--accent); }
+
+  footer { background: var(--panel); border-top: 1px solid var(--line); }
+  footer summary { padding: 6px 16px; cursor: pointer; color: var(--muted); font-size: 12px; }
+  #log { margin: 0; height: 160px; overflow-y: auto; padding: 6px 16px 10px; font: 12px/1.35 ui-monospace, Consolas, monospace;
+    color: #9fb0c0; white-space: pre-wrap; }
+
+  .drone-icon svg { filter: drop-shadow(0 0 2px #000); }
+  .op-icon { background: #fff; border: 2px solid var(--c); border-radius: 3px; width: 14px; height: 14px; }
+  .leaflet-container { font: inherit; }
+  #notice { display: none; background: #3d2e00; color: #f2cc60; padding: 8px 16px; font-size: 13px; }
+
+  @media (max-width: 800px) {
+    main { grid-template-columns: 1fr; grid-template-rows: 50vh auto; }
+    #side { border-left: 0; border-top: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Quick Drone ID</h1>
+  <button id="btnConnect" class="primary">Verbind met detector</button>
+  <button id="btnDemo">Demo</button>
+  <div class="chips">
+    <span class="chip"><span id="connDot" class="dot"></span><span id="connText">Niet verbonden</span></span>
+    <span class="chip">Drones <b id="stDrones">0</b></span>
+    <span class="chip">Frames <b id="stFrames">–</b></span>
+    <span class="chip">Wi-Fi kanaal <b id="stCh">–</b></span>
+    <span class="chip">Uptime <b id="stUp">–</b></span>
+  </div>
+</header>
+<div id="notice"></div>
+<main>
+  <div id="map"></div>
+  <aside id="side">
+    <h2>Gedetecteerde drones</h2>
+    <div id="empty">
+      <p>Nog geen drones gezien.</p>
+      <p>Sluit de detector aan via USB en klik op <b>Verbind met detector</b>,
+         of klik op <b>Demo</b> om de interface te proberen.</p>
+    </div>
+    <div id="list"></div>
+  </aside>
+</main>
+<footer>
+  <details>
+    <summary>Seriële log</summary>
+    <pre id="log"></pre>
+  </details>
+</footer>
+
+<script>
+"use strict";
+
+// ---------- Open Drone ID lookup tables ----------
+const UA_TYPES = ["Onbekend", "Vliegtuig", "Multirotor / heli", "Gyroplane", "Hybride (VTOL)",
+  "Ornithopter", "Zweefvliegtuig", "Vlieger", "Vrije ballon", "Kabelballon", "Luchtschip",
+  "Parachute", "Raket", "Tethered", "Grondobstakel", "Overig"];
+const STATUS = ["Onbekend", "Op de grond", "In de lucht", "NOODGEVAL", "Remote ID storing"];
+const EU_CAT = ["–", "Open", "Specific", "Certified"];
+const EU_CLASS = ["–", "C0", "C1", "C2", "C3", "C4", "C5", "C6"];
+const COLORS = ["#3fb950", "#58a6ff", "#f778ba", "#d29922", "#a371f7", "#39c5cf", "#ff7b72", "#e3b341"];
+
+const STALE_MS = 10000;     // grey out after 10 s without update
+const TRAIL_POINTS = 300;
+
+// ---------- State ----------
+const drones = new Map();   // mac -> { data, color, marker, opMarker, opLine, trail, trailLine, card, receivedAt }
+let colorIdx = 0;
+let selected = null;
+let fittedOnce = false;
+let source = null;          // "serial" | "demo" | null
+
+// ---------- Map ----------
+let map = null;
+try {
+  map = L.map("map", { zoomControl: true }).setView([52.1, 5.3], 7);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, attribution: "&copy; OpenStreetMap"
+  }).addTo(map);
+} catch (e) {
+  document.getElementById("map").innerHTML =
+    '<p style="padding:20px;color:#8b98a5">Kaart niet geladen (geen internet?). De lijst werkt wel.</p>';
+}
+
+function droneIcon(color, dir) {
+  const rot = (dir == null || dir > 360) ? 0 : dir;
+  const arrow = (dir == null || dir > 360) ? "" :
+    `<path d="M16 2 L21 11 L16 9 L11 11 Z" fill="${color}" stroke="#000" stroke-width=".8"/>`;
+  return L.divIcon({
+    className: "drone-icon", iconSize: [32, 32], iconAnchor: [16, 16],
+    html: `<svg width="32" height="32" viewBox="0 0 32 32" style="transform:rotate(${rot}deg)">
+      ${arrow}
+      <circle cx="16" cy="16" r="6" fill="${color}" stroke="#fff" stroke-width="2"/>
+    </svg>`
+  });
+}
+function opIcon(color) {
+  return L.divIcon({ className: "", iconSize: [14, 14], iconAnchor: [7, 7],
+    html: `<div class="op-icon" style="--c:${color}"></div>` });
+}
+
+// ---------- Helpers ----------
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const validLatLon = (lat, lon) => lat != null && lon != null && !(lat === 0 && lon === 0) &&
+  Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+const fmt = (v, digits, unit, invalid) => (v == null || (invalid && invalid(v))) ? "–" : v.toFixed(digits) + (unit ? " " + unit : "");
+const altInvalid = v => v <= -1000;
+
+function distanceM(lat1, lon1, lat2, lon2) {
+  const R = 6371000, r = Math.PI / 180;
+  const dLat = (lat2 - lat1) * r, dLon = (lon2 - lon1) * r;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+function rssiBars(rssi) {
+  const n = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : rssi >= -90 ? 1 : 0;
+  return `<span class="rssi">${[4, 7, 10, 12].map((h, i) => `<i style="height:${h}px" class="${i < n ? "on" : ""}"></i>`).join("")}</span>`;
+}
+function ageText(ms) {
+  if (ms < 1500) return "nu";
+  if (ms < 60000) return Math.round(ms / 1000) + " s geleden";
+  return Math.round(ms / 60000) + " min geleden";
+}
+
+// ---------- Incoming data ----------
+function handleMessage(msg) {
+  if (msg.type === "drone") updateDrone(msg);
+  else if (msg.type === "gone") removeDrone(msg.mac);
+  else if (msg.type === "status") {
+    $("stFrames").textContent = msg.frames + " / " + msg.decoded;
+    $("stCh").textContent = msg.wifi_ch || "–";
+    const s = msg.uptime_s;
+    $("stUp").textContent = s >= 3600 ? Math.floor(s / 3600) + "u " + Math.floor(s % 3600 / 60) + "m"
+                         : s >= 60 ? Math.floor(s / 60) + "m " + (s % 60) + "s" : s + "s";
+  }
+}
+
+function updateDrone(d) {
+  let e = drones.get(d.mac);
+  if (!e) {
+    e = { color: COLORS[colorIdx++ % COLORS.length], trail: [] };
+    drones.set(d.mac, e);
+  }
+  e.data = d;
+  e.receivedAt = performance.now();
+
+  const loc = d.loc;
+  if (map && loc && validLatLon(loc.lat, loc.lon)) {
+    const ll = [loc.lat, loc.lon];
+    if (!e.marker) {
+      e.marker = L.marker(ll, { icon: droneIcon(e.color, loc.dir) }).addTo(map)
+        .on("click", () => select(d.mac));
+      e.trailLine = L.polyline([], { color: e.color, weight: 2, opacity: .7 }).addTo(map);
+    } else {
+      e.marker.setLatLng(ll).setIcon(droneIcon(e.color, loc.dir));
+    }
+    e.marker.bindTooltip(esc(displayName(d)));
+    const last = e.trail[e.trail.length - 1];
+    if (!last || last[0] !== ll[0] || last[1] !== ll[1]) {
+      e.trail.push(ll);
+      if (e.trail.length > TRAIL_POINTS) e.trail.shift();
+      e.trailLine.setLatLngs(e.trail);
+    }
+    if (!fittedOnce) { map.setView(ll, 16); fittedOnce = true; }
+  }
+
+  const sys = d.system;
+  if (map && sys && validLatLon(sys.op_lat, sys.op_lon)) {
+    const opll = [sys.op_lat, sys.op_lon];
+    if (!e.opMarker) {
+      e.opMarker = L.marker(opll, { icon: opIcon(e.color) }).addTo(map).bindTooltip("Piloot");
+      e.opLine = L.polyline([], { color: e.color, weight: 1.5, dashArray: "4 6", opacity: .8 }).addTo(map);
+    } else {
+      e.opMarker.setLatLng(opll);
+    }
+    if (e.marker) e.opLine.setLatLngs([e.marker.getLatLng(), opll]);
+  }
+  render();
+}
+
+function removeDrone(mac) {
+  const e = drones.get(mac);
+  if (!e) return;
+  [e.marker, e.opMarker, e.opLine, e.trailLine].forEach(l => l && map && map.removeLayer(l));
+  drones.delete(mac);
+  if (selected === mac) selected = null;
+  render();
+}
+
+function displayName(d) {
+  return (d.ids && d.ids.length) ? d.ids[0].id : d.mac;
+}
+
+function select(mac) {
+  selected = selected === mac ? null : mac;
+  const e = drones.get(mac);
+  if (selected && e && e.marker && map) map.panTo(e.marker.getLatLng());
+  render();
+}
+
+// ---------- Rendering ----------
+function render() {
+  const list = $("list");
+  $("empty").style.display = drones.size ? "none" : "";
+  $("stDrones").textContent = drones.size;
+  const now = performance.now();
+
+  const sorted = [...drones.entries()].sort((a, b) => a[1].data.age_ms - b[1].data.age_ms);
+  list.innerHTML = sorted.map(([mac, e]) => cardHtml(mac, e, now)).join("");
+  list.querySelectorAll(".card").forEach(el => el.onclick = () => select(el.dataset.mac));
+
+  for (const [, e] of drones) {
+    const ageMs = e.data.age_ms + (now - e.receivedAt);
+    if (e.marker) e.marker.setOpacity(ageMs > STALE_MS ? .45 : 1);
+  }
+}
+
+function cardHtml(mac, e, now) {
+  const d = e.data, loc = d.loc, sys = d.system;
+  const ageMs = d.age_ms + (now - e.receivedAt);
+  const rows = [];
+  const add = (k, v) => rows.push(`<dt>${k}</dt><dd>${v}</dd>`);
+
+  (d.ids || []).forEach(id => add("ID (" + esc(id.id_type) + ")", esc(id.id)));
+  if (d.ids && d.ids.length) add("Type", esc(UA_TYPES[d.ids[0].ua_type] ?? "?"));
+  if (d.operator_id) add("Operator-ID", esc(d.operator_id));
+  if (loc) {
+    if (validLatLon(loc.lat, loc.lon)) add("Positie", loc.lat.toFixed(6) + ", " + loc.lon.toFixed(6));
+    add("Hoogte", fmt(loc.height, 1, "m", altInvalid) + (loc.height_ref === 1 ? " (boven grond)" : " (boven start)"));
+    add("Hoogte GPS", fmt(loc.alt_geo, 1, "m", altInvalid));
+    add("Snelheid", fmt(loc.speed, 1, "m/s", v => v >= 255) +
+        (loc.speed < 255 ? ` (${(loc.speed * 3.6).toFixed(0)} km/u)` : ""));
+    add("Stijgen", fmt(loc.vspeed, 1, "m/s", v => v >= 63));
+    add("Koers", fmt(loc.dir, 0, "°", v => v > 360));
+  }
+  if (sys) {
+    if (validLatLon(sys.op_lat, sys.op_lon)) {
+      add("Piloot", sys.op_lat.toFixed(6) + ", " + sys.op_lon.toFixed(6));
+      if (loc && validLatLon(loc.lat, loc.lon))
+        add("Afstand piloot", Math.round(distanceM(loc.lat, loc.lon, sys.op_lat, sys.op_lon)) + " m");
+    }
+    if (sys.class_type === 1) add("EU klasse", EU_CAT[sys.eu_category] + " / " + EU_CLASS[sys.eu_class]);
+  }
+  if (d.self_id) add("Self-ID", esc(d.self_id));
+  add("MAC", mac);
+  add("Berichten", d.msgs);
+
+  const status = loc ? `<span class="badge st-${loc.status}">${esc(STATUS[loc.status] ?? "?")}</span>` : "";
+  return `<div class="card ${ageMs > STALE_MS ? "stale" : ""} ${selected === mac ? "sel" : ""}"
+      style="--c:${e.color}" data-mac="${esc(mac)}">
+    <div class="top"><span class="name">${esc(displayName(d))}</span><span class="age">${ageText(ageMs)}</span></div>
+    <div class="badges">
+      <span class="badge">${esc(d.transport)}${d.ch ? " · ch " + d.ch : ""}</span>
+      <span class="badge">${d.rssi} dBm ${rssiBars(d.rssi)}</span>
+      ${status}
+    </div>
+    <dl class="grid">${rows.join("")}</dl>
+  </div>`;
+}
+setInterval(render, 1000);
+
+// ---------- Log ----------
+const logEl = $("log");
+const logLines = [];
+function log(line) {
+  logLines.push(line);
+  if (logLines.length > 400) logLines.splice(0, logLines.length - 400);
+  const atBottom = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 4;
+  logEl.textContent = logLines.join("\n");
+  if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+}
+
+function handleLine(line) {
+  line = line.trim();
+  if (!line) return;
+  if (line.startsWith("{")) {
+    try { handleMessage(JSON.parse(line)); return; }
+    catch { /* not JSON after all: fall through to the log */ }
+  }
+  log(line);
+}
+
+function setConn(state, text) {
+  $("connDot").className = "dot " + (state || "");
+  $("connText").textContent = text;
+}
+function notice(text) {
+  $("notice").style.display = text ? "block" : "none";
+  $("notice").textContent = text || "";
+}
+
+// ---------- Web Serial ----------
+let port = null, reader = null;
+
+async function connect() {
+  if (port) return disconnect();
+  stopDemo();
+  try {
+    // No filter: the board can show up as Espressif USB (303A) or as a USB-UART chip.
+    port = await navigator.serial.requestPort();
+  } catch (e) {
+    port = null;
+    if (e.name !== "NotFoundError") notice("Poort kiezen mislukt: " + e.message);  // NotFoundError = cancelled
+    return;
+  }
+  try {
+    await port.open({ baudRate: 115200 });
+  } catch (e) {
+    notice("Kan de poort niet openen: " + e.message + ". Staat er nog een seriële monitor open?");
+    port = null;
+    return;
+  }
+  notice("");
+  source = "serial";
+  setConn("on", "Verbonden");
+  $("btnConnect").textContent = "Verbreek";
+  readLoop();
+}
+
+async function readLoop() {
+  const decoder = new TextDecoder();
+  let buf = "";
+  while (port && port.readable) {
+    reader = port.readable.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          handleLine(buf.slice(0, nl));
+          buf = buf.slice(nl + 1);
+        }
+      }
+    } catch (e) {
+      log("[web] leesfout: " + e.message);
+    } finally {
+      reader.releaseLock();
+      reader = null;
+    }
+    if (source !== "serial") break;
+  }
+}
+
+async function disconnect() {
+  const p = port;
+  source = null;
+  port = null;
+  try { if (reader) await reader.cancel(); } catch {}
+  try { if (p) await p.close(); } catch {}
+  setConn("", "Niet verbonden");
+  $("btnConnect").textContent = "Verbind met detector";
+}
+
+if ("serial" in navigator) {
+  $("btnConnect").onclick = connect;
+  navigator.serial.addEventListener("disconnect", e => {
+    if (e.target === port) { log("[web] detector losgekoppeld"); disconnect(); }
+  });
+} else {
+  $("btnConnect").disabled = true;
+  notice("Deze browser ondersteunt geen Web Serial. Open deze pagina in Chrome of Edge op een computer.");
+}
+
+// ---------- Demo mode ----------
+let demoTimer = null;
+function startDemo() {
+  if (port) disconnect();
+  source = "demo";
+  setConn("demo", "Demo");
+  $("btnDemo").textContent = "Stop demo";
+  const c = map ? map.getCenter() : { lat: 52.1, lng: 5.3 };
+  const base = fittedOnce ? c : { lat: 52.0907, lng: 5.1214 };
+  const start = performance.now();
+  let frames = 0;
+  demoTimer = setInterval(() => {
+    const t = (performance.now() - start) / 1000;
+    frames += 6;
+    const a = t / 20;                       // one lap per ~2 minutes
+    const r = 0.0015;
+    const lat = base.lat + r * Math.sin(a), lon = base.lng + r * 1.6 * Math.cos(a);
+    const dir = ((90 - a * 180 / Math.PI) % 360 + 360 + 180) % 360;
+    handleMessage({ type: "drone", mac: "DE:00:00:00:00:01", transport: "BT5 long range", ch: 0,
+      rssi: -60 - Math.round(10 * Math.sin(t / 7)), msgs: frames, age_ms: 0,
+      ids: [{ id_type: "serial", ua_type: 2, id: "1581F5FKD229400DEMO" }],
+      loc: { lat, lon, alt_geo: 95.5, alt_baro: 92.0, height: 60 + 10 * Math.sin(t / 15), height_ref: 0,
+             speed: 8.2, vspeed: 0.5 * Math.cos(t / 15), dir, status: 2 },
+      system: { op_lat: base.lat - 0.0004, op_lon: base.lng - 0.0006, op_alt: 35.5, op_loc_type: 1,
+                class_type: 1, eu_category: 1, eu_class: 2, area_count: 1, area_radius: 0 },
+      operator_id: "NLDxxxxxxxxxxxx", self_id: "Demo vlucht" });
+    handleMessage({ type: "drone", mac: "DE:00:00:00:00:02", transport: "Wi-Fi beacon", ch: 6,
+      rssi: -82, msgs: Math.floor(frames / 3), age_ms: 0,
+      ids: [{ id_type: "serial", ua_type: 2, id: "DEMO-WIFI-0002" }],
+      loc: { lat: base.lat + 0.002, lon: base.lng - 0.003, alt_geo: 40, alt_baro: 38, height: 2, height_ref: 0,
+             speed: 0, vspeed: 0, dir: 361, status: 1 } });
+    handleMessage({ type: "status", uptime_s: Math.floor(t), frames, decoded: frames, wifi_ch: 6, heap: 190000 });
+  }, 1000);
+}
+function stopDemo() {
+  if (!demoTimer) return;
+  clearInterval(demoTimer);
+  demoTimer = null;
+  removeDrone("DE:00:00:00:00:01");
+  removeDrone("DE:00:00:00:00:02");
+  if (source === "demo") { source = null; setConn("", "Niet verbonden"); }
+  $("btnDemo").textContent = "Demo";
+}
+$("btnDemo").onclick = () => demoTimer ? stopDemo() : startDemo();
+</script>
+</body>
+</html>
